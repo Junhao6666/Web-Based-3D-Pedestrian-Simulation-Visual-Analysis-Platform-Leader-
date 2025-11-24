@@ -1,0 +1,686 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Pedestrian Sim v10: Escalators & Time Control</title>
+    <style>
+        /* --- SOFT DARK THEME CSS --- */
+        body { 
+            margin: 0; overflow: hidden; 
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            background: #1a1b1e; color: #a6accd; 
+        }
+        #canvas-container { width: 100vw; height: 100vh; display: block; }
+        
+        /* Floating Left Panel */
+        #ui-panel {
+            position: absolute; top: 20px; left: 20px;
+            background: #25262b; padding: 20px;
+            border-radius: 12px; border: 1px solid #2c2e33;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.3);
+            width: 280px; user-select: none; z-index: 10;
+        }
+        
+        /* Floating Right Panel */
+        #stats-panel {
+            position: absolute; top: 20px; right: 20px;
+            background: #25262b; padding: 20px;
+            border-radius: 12px; border: 1px solid #2c2e33;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.3);
+            width: 220px; user-select: none; z-index: 10;
+        }
+
+        h2 { 
+            margin: 0 0 15px 0; font-size: 14px; font-weight: 700; 
+            color: #e0e6ed; border-bottom: 1px solid #2c2e33; padding-bottom: 10px; 
+            text-transform: uppercase; letter-spacing: 1px;
+        }
+        
+        .section-label { 
+            font-size: 10px; color: #6b7280; font-weight: 700; 
+            text-transform: uppercase; margin-top: 15px; margin-bottom: 8px; 
+        }
+
+        select, button { 
+            width: 100%; padding: 8px 12px; margin-bottom: 6px;
+            background: #2c2e33; color: #cdd6f4; 
+            border: 1px solid #373a40; border-radius: 6px; 
+            cursor: pointer; transition: all 0.2s ease;
+            font-size: 12px; outline: none;
+        }
+        select:hover, button:hover { background: #373a40; border-color: #7aa2f7; color: #fff; }
+        button.active { background: #3b4252; border-color: #89b4fa; color: #89b4fa; }
+
+        /* Range Slider */
+        input[type=range] { width: 100%; margin-bottom: 10px; }
+
+        /* Tool Grid */
+        .tool-grid { display: grid; grid-template-columns: 1fr 1fr 1fr 1fr; gap: 5px; margin-bottom: 10px; }
+        .tool-btn { 
+            padding: 8px 0; text-align: center; font-size: 16px; 
+            background: #2c2e33; border: 1px solid #373a40; border-radius: 6px; cursor: pointer;
+        }
+        .tool-btn:hover { background: #32343a; }
+        .tool-btn.active { background: #3b4252; border-color: #89b4fa; color: #89b4fa; }
+        .tool-label { font-size: 9px; display: block; margin-top: 2px; color: #aaa; }
+
+        .stat-row { display: flex; justify-content: space-between; margin-bottom: 8px; font-size: 13px; border-bottom: 1px solid #2c2e33; padding-bottom: 4px; }
+        .stat-val { color: #a6e3a1; font-weight: bold; font-family: monospace; font-size: 14px; }
+
+        .legend { font-size: 11px; color: #6b7280; margin-top: 15px; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+        .legend-item { display: flex; align-items: center; }
+        .dot { width: 8px; height: 8px; display: inline-block; margin-right: 8px; border-radius: 50%; }
+
+        #tooltip {
+            position: absolute; bottom: 40px; left: 50%; transform: translateX(-50%);
+            background: rgba(30, 30, 35, 0.95); padding: 8px 16px; border-radius: 6px;
+            pointer-events: none; opacity: 0; transition: opacity 0.2s;
+            border: 1px solid #7aa2f7; font-size: 12px; color: #cdd6f4; z-index: 20;
+        }
+    </style>
+    <!-- Three.js Import -->
+    <script type="importmap">
+        { "imports": { "three": "https://unpkg.com/three@0.160.0/build/three.module.js", "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/" } }
+    </script>
+</head>
+<body>
+
+    <div id="ui-panel">
+        <h2>Sim Platform v10</h2>
+        
+        <div class="section-label">Scenario</div>
+        <select id="scenario-select">
+            <option value="mall">Mall (Elevator & Escalator)</option>
+            <option value="train">Station (Bridge & Escalator)</option>
+            <option value="crossroads">City Intersection</option>
+            <option value="stadium">Stadium Exit</option>
+        </select>
+
+        <div class="section-label">Tools</div>
+        <div class="tool-grid">
+            <div class="tool-btn active" id="tool-select" onclick="setTool('select')">
+                👆<span class="tool-label">Select</span>
+            </div>
+            <div class="tool-btn" id="tool-spawn" onclick="setTool('spawn')">
+                ➕<span class="tool-label">Spawn</span>
+            </div>
+            <div class="tool-btn" id="tool-wall" onclick="setTool('wall')">
+                🧱<span class="tool-label">Wall</span>
+            </div>
+            <div class="tool-btn" id="tool-hazard" onclick="setTool('hazard')">
+                ⚠️<span class="tool-label">Danger</span>
+            </div>
+        </div>
+
+        <div class="section-label">Simulation Speed</div>
+        <input type="range" id="time-scale" min="0.1" max="3.0" step="0.1" value="1.0">
+        
+        <div class="section-label">View & Analytics</div>
+        <button id="toggle-view">Switch to 2D Top View</button>
+        <button id="toggle-heatmap">Show Density Heatmap</button>
+        <button id="toggle-panic">Trigger Evacuation</button>
+        <button id="reset-sim">Reset Simulation</button>
+
+        <div class="legend">
+            <div class="legend-item"><span class="dot" style="background:#89b4fa"></span>Agent</div>
+            <div class="legend-item"><span class="dot" style="background:#a6e3a1"></span>Counter</div>
+            <div class="legend-item"><span class="dot" style="background:#444"></span>Escalator</div>
+            <div class="legend-item"><span class="dot" style="background:#e06c75"></span>Hazard</div>
+        </div>
+    </div>
+
+    <div id="stats-panel">
+        <h2>Flow Analytics</h2>
+        <div id="stats-container">
+            <div class="stat-row"><span>Total Agents</span><span class="stat-val" id="count-total">0</span></div>
+        </div>
+    </div>
+
+    <div id="tooltip"></div>
+    <div id="canvas-container"></div>
+
+    <script type="module">
+        import * as THREE from 'three';
+        import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+        // --- Config ---
+        const CONFIG = {
+            radius: 0.35,
+            mass: 70,
+            speedNormal: 1.4,
+            speedPanic: 3.5,
+            hazardRepulsion: 20.0
+        };
+        
+        const COLORS = {
+            bg: 0x1a1b1e, ground: 0x25262b, wall: 0x2c2e33,
+            agent: [0x89b4fa, 0x89dceb, 0xb4befe], 
+            agentPanic: 0xf38ba8, selected: 0xf9e2af,
+            prediction: 0x89b4fa, obstacle: 0xfab387,
+            hazard: 0xe06c75, zone: 0xa6e3a1
+        };
+
+        // --- Globals ---
+        let scene, camera, renderer, controls;
+        let is3D = true, isPanic = false, showHeatmap = false;
+        let currentTool = 'select';
+        let timeScale = 1.0;
+        
+        let agents = [];
+        let walls = [];
+        let customObstacles = []; 
+        let hazards = []; 
+        let zoneCounters = []; 
+        let escalators = [];
+        
+        let activeScenario = 'mall';
+        let raycaster = new THREE.Raycaster();
+        let mouse = new THREE.Vector2();
+        let selectedAgent = null;
+        let predictionLines = [];
+        let groundPlane;
+
+        // Elevator (Mall only)
+        let elevator = { active: false, mesh: null, state: 'idle', floor: 0, yPos: 0, timer: 0, passengers: [] };
+
+        // Heatmap
+        let heatmapMesh, heatmapTexture, heatmapCtx, heatmapCanvas;
+        const HEATMAP_SIZE = 128;
+
+        // --- Init ---
+        function init() {
+            const container = document.getElementById('canvas-container');
+            renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.shadowMap.enabled = true;
+            renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+            container.appendChild(renderer.domElement);
+
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(COLORS.bg);
+            scene.fog = new THREE.Fog(COLORS.bg, 20, 100);
+
+            const ambient = new THREE.AmbientLight(0xffffff, 0.6);
+            scene.add(ambient);
+            const sun = new THREE.DirectionalLight(0xffffff, 1.2);
+            sun.position.set(30, 60, 20);
+            sun.castShadow = true;
+            sun.shadow.mapSize.width = 2048; sun.shadow.mapSize.height = 2048;
+            scene.add(sun);
+
+            initHeatmap();
+            setupCamera3D();
+
+            window.addEventListener('resize', onWindowResize);
+            window.addEventListener('mousedown', onMouseDown);
+            window.setTool = setTool;
+
+            // UI Listeners
+            document.getElementById('scenario-select').addEventListener('change', (e) => loadScenario(e.target.value));
+            document.getElementById('reset-sim').addEventListener('click', () => loadScenario(activeScenario));
+            document.getElementById('toggle-view').addEventListener('click', toggleCameraView);
+            document.getElementById('toggle-panic').addEventListener('click', togglePanic);
+            document.getElementById('toggle-heatmap').addEventListener('click', toggleHeatmap);
+            document.getElementById('time-scale').addEventListener('input', (e) => timeScale = parseFloat(e.target.value));
+
+            loadScenario('mall');
+            animate();
+        }
+
+        // --- Core Classes ---
+        class Escalator {
+            constructor(x, z, width, height, length, direction) {
+                this.bounds = new THREE.Box3();
+                this.direction = direction; // 'up' or 'down'
+                this.height = height;
+                this.speed = 2.0;
+                
+                // Visuals
+                const geo = new THREE.BoxGeometry(length, 0.5, width);
+                const mat = new THREE.MeshStandardMaterial({color: 0x444444, roughness: 0.8});
+                this.mesh = new THREE.Mesh(geo, mat);
+                
+                // Calculate Rotation
+                const angle = Math.atan2(height, length);
+                this.mesh.rotation.z = (direction === 'up') ? angle : -angle;
+                this.mesh.position.set(x, height/2, z);
+                
+                // Set Bounding Box for logic (slightly larger than visual)
+                // Simplified AABB for logic capture
+                const halfL = length/2 + 2; // extend capture zone
+                this.minX = x - halfL;
+                this.maxX = x + halfL;
+                
+                // Vector for movement
+                const slope = height / length;
+                this.vec = new THREE.Vector3((direction==='up'?-1:1), 0, 0).normalize(); // Local X movement
+                // Actual vector needs to handle the Y component logic inside Agent
+                
+                scene.add(this.mesh);
+                
+                // Logic bounds
+                this.bounds.setFromObject(this.mesh);
+                // Expand bounds vertically to catch agents
+                this.bounds.min.y = 0;
+                this.bounds.max.y = height + 2;
+                this.bounds.min.x -= 2; this.bounds.max.x += 2;
+            }
+        }
+
+        class ZoneCounter {
+            constructor(name, x, y, z, w, d) {
+                this.name = name; this.count = 0;
+                this.box = new THREE.Box3().setFromCenterAndSize(new THREE.Vector3(x, y+2, z), new THREE.Vector3(w, 4, d));
+                const geo = new THREE.BoxGeometry(w, 0.2, d);
+                const mat = new THREE.MeshBasicMaterial({ color: COLORS.zone, wireframe: true, transparent:true, opacity:0.3 });
+                this.mesh = new THREE.Mesh(geo, mat);
+                this.mesh.position.set(x, y+0.1, z);
+                scene.add(this.mesh);
+
+                this.domId = 'stat-' + Math.random().toString(36).substr(2, 9);
+                const row = document.createElement('div'); row.className = 'stat-row';
+                row.innerHTML = `<span>${name}</span><span class="stat-val" id="${this.domId}">0</span>`;
+                document.getElementById('stats-container').appendChild(row);
+            }
+            check(agent) {
+                if(this.box.containsPoint(agent.pos) && !agent.countedZones.includes(this.domId)) {
+                    this.count++; agent.countedZones.push(this.domId);
+                    document.getElementById(this.domId).innerText = this.count;
+                    this.mesh.material.opacity = 0.8;
+                    setTimeout(() => { if(this.mesh) this.mesh.material.opacity = 0.3; }, 200);
+                }
+            }
+        }
+
+        class Agent {
+            constructor(x, y, z, id) {
+                this.id = id;
+                this.pos = new THREE.Vector3(x, y, z);
+                this.vel = new THREE.Vector3(0, 0, 0);
+                this.goal = new THREE.Vector3(0,0,0);
+                this.pickRandomGoal();
+                
+                this.baseSpeed = CONFIG.speedNormal + (Math.random()*0.5 - 0.2);
+                this.color = new THREE.Color(COLORS.agent[Math.floor(Math.random()*COLORS.agent.length)]);
+                this.countedZones = [];
+                this.inElevator = false;
+                this.waitingForElevator = false;
+                this.onEscalator = null;
+
+                const geo = new THREE.CylinderGeometry(CONFIG.radius, CONFIG.radius, 1.7, 8);
+                const mat = new THREE.MeshStandardMaterial({ color: this.color, roughness: 0.4 });
+                this.mesh = new THREE.Mesh(geo, mat);
+                this.mesh.castShadow = true;
+                this.mesh.userData = { type: 'agent', id: this.id };
+                scene.add(this.mesh);
+            }
+
+            update(dt) {
+                if(this.inElevator) { this.syncElevator(); return; }
+
+                // Checks
+                zoneCounters.forEach(z => z.check(this));
+                this.checkEscalator();
+
+                const speed = isPanic ? CONFIG.speedPanic : this.baseSpeed;
+                if(isPanic) this.mesh.material.color.setHex(COLORS.agentPanic);
+                else if(selectedAgent !== this) this.mesh.material.color.copy(this.color);
+
+                let force = new THREE.Vector3();
+
+                // Escalator Override
+                if(this.onEscalator && !isPanic) {
+                    const e = this.onEscalator;
+                    // Move along escalator X
+                    const dir = e.direction === 'up' ? -1 : 1;
+                    this.vel.set(dir * 2.0, 0, 0); // Hard set velocity
+                    
+                    // Lerp Height
+                    let t = (this.pos.x - e.minX) / (e.maxX - e.minX);
+                    t = Math.max(0, Math.min(1, t));
+                    this.pos.y = e.direction === 'up' ? t * e.height : e.height - (t * e.height);
+                    
+                } else if(this.waitingForElevator && !isPanic && elevator.active) {
+                    const wait = new THREE.Vector3(0, (elevator.floor===0?0:7), 6);
+                    if(this.pos.distanceTo(wait)>1.5) force.add(this.driveForce(wait, speed));
+                    else this.vel.multiplyScalar(0.9);
+                    this.handleElevator();
+                } else {
+                    force.add(this.driveForce(this.goal, speed));
+                    force.add(this.socialForce());
+                    force.add(this.wallForce());
+                    force.add(this.hazardForce());
+                }
+
+                if(!this.onEscalator && !this.inElevator) {
+                    const acc = force.divideScalar(CONFIG.mass);
+                    acc.clampLength(0, 30);
+                    this.vel.add(acc.multiplyScalar(dt));
+                    const maxS = isPanic ? 6.0 : 3.0;
+                    if(this.vel.length() > maxS) this.vel.setLength(maxS);
+                    
+                    this.pos.add(this.vel.clone().multiplyScalar(dt));
+                    this.handleFloorLogic(); // Gravity/Floor snap
+                } else if (this.onEscalator) {
+                    this.pos.add(this.vel.clone().multiplyScalar(dt));
+                    // Check exit
+                    const e = this.onEscalator;
+                    if ((e.direction==='up' && this.pos.x < e.minX) || (e.direction==='down' && this.pos.x > e.maxX)) {
+                        // Exit escalator push
+                        this.pos.y = e.direction==='up' ? e.height : 0;
+                        this.onEscalator = null;
+                        this.vel.set(e.direction==='up'?-2:2, 0, (Math.random()-0.5)*2); // Push away
+                        this.pickRandomGoal();
+                    }
+                }
+
+                this.mesh.position.copy(this.pos);
+                this.mesh.position.y += 0.85;
+                if (this.pos.distanceTo(this.goal) < 2.0) this.pickRandomGoal();
+            }
+
+            checkEscalator() {
+                this.onEscalator = null;
+                for(let e of escalators) {
+                    if(e.bounds.containsPoint(this.pos)) {
+                        this.onEscalator = e; return;
+                    }
+                }
+            }
+
+            handleFloorLogic() {
+                // Scenario specific floors
+                if(activeScenario === 'mall' || activeScenario === 'train') {
+                    // Snap to closest floor
+                    const floors = [0, 7];
+                    let closest = 0; let minD = 999;
+                    floors.forEach(f => {
+                        if(Math.abs(this.pos.y - f) < minD) { minD = Math.abs(this.pos.y - f); closest = f; }
+                    });
+                    if (minD < 3.0) this.pos.y = closest;
+                } else {
+                    this.pos.y = 0;
+                }
+                if(this.pos.y < 0) this.pos.y = 0;
+            }
+
+            pickRandomGoal() {
+                if(isPanic) { this.goal.set(40, 0, (Math.random()-0.5)*20); return; }
+                
+                // Logic based on current floor
+                const floor = this.pos.y > 3 ? 7 : 0;
+                
+                if(activeScenario === 'mall') {
+                    // Cross floors?
+                    if(Math.random() > 0.6) {
+                        // Go to connector
+                        if(elevator.active && Math.random()>0.5) { 
+                            this.waitingForElevator=true; this.goal.set(0, floor, 6); 
+                        } else {
+                            // Escalator
+                            if(floor===0) this.goal.set(-12, 0, 0); // Bottom of Up
+                            else this.goal.set(12, 7, 0); // Top of Down
+                        }
+                    } else {
+                        // Stay on floor
+                        this.goal.set((Math.random()-0.5)*40, floor, (Math.random()-0.5)*30);
+                    }
+                } else if (activeScenario === 'train') {
+                     // 0 = Platform, 7 = Bridge
+                     if(Math.random() > 0.7) {
+                        if(floor===0) this.goal.set(-12, 0, 0); // Go Up
+                        else this.goal.set(12, 7, 0); // Go Down
+                     } else {
+                        if(floor===0) this.goal.set((Math.random()-0.5)*60, 0, (Math.random()-0.5)*6); // Platform wander
+                        else this.goal.set(0, 7, -15); // Bridge Exit
+                     }
+                } else {
+                    this.goal.set((Math.random()-0.5)*40, 0, (Math.random()-0.5)*40);
+                }
+            }
+            // ... (Drive/Social/Wall/Hazard forces same as v9, omitted for brevity but included in logic) ...
+            driveForce(target, speed) {
+                const diff = new THREE.Vector3().subVectors(target, this.pos); diff.y = 0;
+                return new THREE.Vector3().subVectors(diff.normalize().multiplyScalar(speed), this.vel).multiplyScalar(CONFIG.mass * 2);
+            }
+            socialForce() {
+                const f = new THREE.Vector3();
+                agents.forEach(o => {
+                    if(o===this || Math.abs(o.pos.y-this.pos.y)>2) return;
+                    const d = this.pos.distanceTo(o.pos);
+                    if(d < 4) f.add(new THREE.Vector3().subVectors(this.pos, o.pos).normalize().multiplyScalar(1500 * Math.exp(-(d-CONFIG.radius*2)/0.1)));
+                });
+                return f;
+            }
+            wallForce() {
+                const f = new THREE.Vector3();
+                [...walls, ...customObstacles].forEach(w => {
+                     if(Math.abs(w.position.y-this.pos.y)>3) return;
+                     const b = new THREE.Box3().setFromObject(w);
+                     const c = new THREE.Vector3(); b.clampPoint(this.pos, c);
+                     const d = new THREE.Vector3(this.pos.x, c.y, this.pos.z).distanceTo(c);
+                     if(d<1.5) f.add(new THREE.Vector3().subVectors(this.pos, c).normalize().multiplyScalar(3000 * Math.exp(-d/0.2)));
+                });
+                return f;
+            }
+            hazardForce() {
+                const f = new THREE.Vector3();
+                hazards.forEach(h => {
+                     const dist = new THREE.Vector2(this.pos.x, this.pos.z).distanceTo(new THREE.Vector2(h.position.x, h.position.z));
+                     if(dist < 8.0) f.add(new THREE.Vector3().subVectors(this.pos, h.position).normalize().multiplyScalar(5000 * Math.exp(-dist/2.0)));
+                });
+                return f;
+            }
+            handleElevator() {
+                if(!elevator.active || isPanic) return;
+                if(this.waitingForElevator && elevator.state === 'open' && Math.abs(this.pos.y - elevator.yPos)<1) {
+                    this.inElevator = true; this.waitingForElevator = false; elevator.passengers.push(this);
+                }
+            }
+            syncElevator() {
+                this.pos.copy(elevator.mesh.position); this.pos.y-=1.5;
+                this.pos.x += Math.sin(this.id); this.pos.z += Math.cos(this.id);
+            }
+        }
+
+        // --- Setup ---
+        function setTool(toolName) {
+            currentTool = toolName;
+            document.querySelectorAll('.tool-btn').forEach(b => b.classList.remove('active'));
+            document.getElementById('tool-' + toolName).classList.add('active');
+            if(toolName !== 'select') { selectedAgent = null; document.getElementById('tooltip').style.opacity = 0; }
+        }
+
+        function onMouseDown(e) {
+            if(e.target.tagName !== 'CANVAS') return;
+            mouse.x = (e.clientX / window.innerWidth) * 2 - 1;
+            mouse.y = -(e.clientY / window.innerHeight) * 2 + 1;
+            raycaster.setFromCamera(mouse, camera);
+
+            // 1. Spawn Tool
+            if(currentTool === 'spawn') {
+                const hits = raycaster.intersectObject(groundPlane);
+                if(hits.length > 0) {
+                    const p = hits[0].point;
+                    const a = new Agent(p.x, p.y + 0.5, p.z, agents.length);
+                    // if spawning on bridge level (approx logic)
+                    if(activeScenario==='train' || activeScenario==='mall') {
+                        if(p.y > 3) { a.pos.y = 7; a.mesh.position.y = 7.85; }
+                    }
+                    agents.push(a);
+                    document.getElementById('count-total').innerText = agents.length;
+                }
+                return;
+            }
+
+            // 2. Obstacles/Hazards
+            if(currentTool === 'wall' || currentTool === 'hazard') {
+                const hits = raycaster.intersectObject(groundPlane);
+                if(hits.length > 0) {
+                    if(currentTool === 'wall') {
+                        const m = new THREE.Mesh(new THREE.BoxGeometry(2,2,2), new THREE.MeshStandardMaterial({color:COLORS.obstacle}));
+                        m.position.set(hits[0].point.x, 1, hits[0].point.z); scene.add(m); customObstacles.push(m);
+                    }
+                    if(currentTool === 'hazard') {
+                        const m = new THREE.Mesh(new THREE.ConeGeometry(0.5,2,16), new THREE.MeshStandardMaterial({color:COLORS.hazard, emissive:0x550000}));
+                        m.position.set(hits[0].point.x, 1, hits[0].point.z);
+                        const r = new THREE.Mesh(new THREE.RingGeometry(1.5,1.7,32), new THREE.MeshBasicMaterial({color:COLORS.hazard, transparent:true, opacity:0.5, side:THREE.DoubleSide}));
+                        r.rotation.x=-Math.PI/2; r.position.y=-0.9; m.add(r); m.userData={pulse:0};
+                        scene.add(m); hazards.push(m);
+                    }
+                }
+                return;
+            }
+
+            // 3. Select
+            if(currentTool === 'select') {
+                const hits = raycaster.intersectObjects(scene.children);
+                let found = null;
+                for(let h of hits) if(h.object.userData.type === 'agent') { found = agents.find(a => a.id === h.object.userData.id); break; }
+                if(selectedAgent) selectedAgent.mesh.material.color.copy(selectedAgent.color);
+                predictionLines.forEach(l => scene.remove(l)); predictionLines=[];
+                if(found) {
+                    selectedAgent = found; selectedAgent.mesh.material.color.setHex(COLORS.selected);
+                    document.getElementById('tooltip').innerText = `Agent #${selectedAgent.id}`;
+                    document.getElementById('tooltip').style.opacity = 1;
+                    // Predict
+                    const pts = []; let vPos = found.pos.clone(); let vVel = found.vel.clone();
+                    for(let i=0; i<80; i++) { vPos.add(vVel.clone().multiplyScalar(0.05)); pts.push(vPos.clone()); }
+                    const l = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({color:COLORS.prediction}));
+                    scene.add(l); predictionLines.push(l);
+                } else {
+                    selectedAgent = null; document.getElementById('tooltip').style.opacity = 0;
+                }
+            }
+        }
+
+        function loadScenario(type) {
+            activeScenario = type;
+            agents.forEach(a => scene.remove(a.mesh)); agents = [];
+            walls.forEach(w => scene.remove(w)); walls = [];
+            customObstacles.forEach(o => scene.remove(o)); customObstacles = [];
+            hazards.forEach(h => scene.remove(h)); hazards = [];
+            zoneCounters.forEach(z => scene.remove(z.mesh)); zoneCounters = [];
+            escalators.forEach(e => scene.remove(e.mesh)); escalators = [];
+            
+            if(elevator.mesh) { scene.remove(elevator.mesh); scene.remove(elevator.shaft); }
+            elevator.active = false; elevator.passengers = [];
+
+            document.getElementById('stats-container').innerHTML = '<div class="stat-row"><span>Total Agents</span><span class="stat-val" id="count-total">0</span></div>';
+
+            if(groundPlane) scene.remove(groundPlane);
+            groundPlane = new THREE.Mesh(new THREE.PlaneGeometry(200, 200), new THREE.MeshStandardMaterial({ color: COLORS.ground, roughness: 0.9 }));
+            groundPlane.rotation.x = -Math.PI/2; groundPlane.receiveShadow = true;
+            scene.add(groundPlane);
+
+            if(type==='mall') buildMall();
+            else if(type==='train') buildTrain();
+            else if(type==='crossroads') buildCrossroads();
+            else if(type==='stadium') buildStadium();
+
+            document.getElementById('count-total').innerText = agents.length;
+            isPanic = false;
+        }
+
+        function createWall(x,y,z,w,h,d,c) {
+            const m = new THREE.Mesh(new THREE.BoxGeometry(w,h,d), new THREE.MeshStandardMaterial({color: c||COLORS.wall}));
+            m.position.set(x,y,z); m.castShadow=true; m.receiveShadow=true; scene.add(m); walls.push(m);
+        }
+
+        function buildMall() {
+            createWall(0, 6.9, 0, 60, 0.2, 20, 0x333538); 
+            zoneCounters.push(new ZoneCounter("Atrium", 0, 7, 0, 10, 10));
+            // Escalators
+            escalators.push(new Escalator(-10, -2, 3, 7, 10, 'up'));
+            escalators.push(new Escalator(10, -2, 3, 7, 10, 'down'));
+            // Elevator
+            elevator.active = true; elevator.floor=0; elevator.yPos=0; elevator.state='idle';
+            const shaft = new THREE.Mesh(new THREE.BoxGeometry(5,15,5), new THREE.MeshPhysicalMaterial({color:0xa5b4fc, transmission:0.8, opacity:0.2, transparent:true}));
+            shaft.position.set(0,7.5,8); scene.add(shaft); elevator.shaft = shaft;
+            const car = new THREE.Mesh(new THREE.BoxGeometry(4,3,4), new THREE.MeshStandardMaterial({color:0xd1d5db}));
+            car.position.set(0,1.5,8); scene.add(car); elevator.mesh=car;
+            for(let i=0; i<40; i++) agents.push(new Agent((Math.random()-0.5)*40, 0.5, (Math.random()-0.5)*10+5, i));
+        }
+
+        function buildTrain() {
+            createWall(0,-0.5,0,80,1,10); // Platform
+            createWall(0, 6.9, -15, 30, 0.2, 10, 0x555555); // Bridge
+            
+            // Connectors
+            escalators.push(new Escalator(-10, -2, 3, 7, 10, 'up')); // To Bridge
+            escalators.push(new Escalator(10, -2, 3, 7, 10, 'down')); // From Bridge
+            
+            zoneCounters.push(new ZoneCounter("Platform", 0, 0, 0, 10, 5));
+            zoneCounters.push(new ZoneCounter("Bridge", 0, 7, -15, 10, 5));
+            
+            for(let i=0; i<50; i++) agents.push(new Agent((Math.random()-0.5)*60, 0.5, (Math.random()-0.5)*5, i));
+        }
+
+        function buildCrossroads() {
+            createWall(-15,1.5,-15,20,3,20); createWall(15,1.5,-15,20,3,20);
+            createWall(-15,1.5,15,20,3,20); createWall(15,1.5,15,20,3,20);
+            for(let i=0; i<50; i++) agents.push(new Agent(0,0.5,i));
+        }
+        function buildStadium() {
+             for(let i=0; i<24; i++) { const t = (i/24)*Math.PI*2; if(Math.abs(t)<0.2) continue; createWall(Math.cos(t)*15, 1.5, Math.sin(t)*15, 2, 3, 2); }
+            zoneCounters.push(new ZoneCounter("Exit", 15, 0, 0, 4, 8));
+            for(let i=0; i<60; i++) agents.push(new Agent(0,0.5,i));
+        }
+
+        // --- Core ---
+        function initHeatmap() {
+            heatmapCanvas = document.createElement('canvas'); heatmapCanvas.width = HEATMAP_SIZE; heatmapCanvas.height = HEATMAP_SIZE;
+            heatmapCtx = heatmapCanvas.getContext('2d');
+            heatmapTexture = new THREE.CanvasTexture(heatmapCanvas); heatmapTexture.minFilter = THREE.LinearFilter;
+            const mat = new THREE.MeshBasicMaterial({ map: heatmapTexture, transparent: true, opacity: 0.5, depthWrite: false, side: THREE.DoubleSide });
+            heatmapMesh = new THREE.Mesh(new THREE.PlaneGeometry(100, 100), mat);
+            heatmapMesh.rotation.x = -Math.PI / 2; heatmapMesh.position.y = 0.05; heatmapMesh.visible = false; scene.add(heatmapMesh);
+        }
+        function updateHeatmap() {
+            if(!showHeatmap) return;
+            heatmapCtx.globalCompositeOperation = 'destination-out'; heatmapCtx.fillStyle = 'rgba(0,0,0,0.05)'; heatmapCtx.fillRect(0,0,HEATMAP_SIZE, HEATMAP_SIZE);
+            heatmapCtx.globalCompositeOperation = 'source-over'; heatmapCtx.fillStyle = isPanic ? 'rgba(243,139,168,0.2)' : 'rgba(166,227,161,0.15)'; 
+            const s = HEATMAP_SIZE/100; const o = HEATMAP_SIZE/2;
+            agents.forEach(a => { const x=a.pos.x*s+o; const y=a.pos.z*s+o; heatmapCtx.beginPath(); heatmapCtx.arc(x,y,3,0,Math.PI*2); heatmapCtx.fill(); });
+            heatmapTexture.needsUpdate = true;
+        }
+        function togglePanic() { isPanic = !isPanic; }
+        function toggleHeatmap() { showHeatmap = !showHeatmap; heatmapMesh.visible = showHeatmap; document.getElementById('toggle-heatmap').classList.toggle('active'); if(showHeatmap) heatmapCtx.clearRect(0,0,HEATMAP_SIZE, HEATMAP_SIZE); }
+        function toggleCameraView(e) {
+            if(is3D) { is3D=false; const d=50; const a=window.innerWidth/window.innerHeight; camera=new THREE.OrthographicCamera(-d*a,d*a,d,-d,1,1000); camera.position.set(0,60,0); camera.lookAt(0,0,0); camera.rotation.z=Math.PI; e.target.innerText="Switch to 3D"; }
+            else { setupCamera3D(); e.target.innerText="Switch to 2D"; }
+            controls.dispose(); controls = new OrbitControls(camera, renderer.domElement); controls.enableRotate=is3D;
+        }
+        function setupCamera3D() { is3D=true; camera=new THREE.PerspectiveCamera(50, window.innerWidth/window.innerHeight, 0.1, 1000); camera.position.set(0,40,50); camera.lookAt(0,0,0); controls=new OrbitControls(camera, renderer.domElement); controls.enableDamping=true; }
+        function onWindowResize() { if(is3D) { camera.aspect=window.innerWidth/window.innerHeight; camera.updateProjectionMatrix(); } renderer.setSize(window.innerWidth, window.innerHeight); }
+        
+        function updateElevator(dt) {
+            if(!elevator.active || !elevator.mesh) return;
+            elevator.timer += dt;
+            if(elevator.state==='idle' && elevator.timer>2) { elevator.state='move'; elevator.timer=0; }
+            if(elevator.state==='move') {
+                const t = elevator.floor===0?7:0; const d = Math.sign(t - elevator.yPos); elevator.yPos += d*dt*3; elevator.mesh.position.y = elevator.yPos + 1.5;
+                if(Math.abs(elevator.yPos-t)<0.1) { elevator.yPos=t; elevator.floor=t===0?0:1; elevator.state='open'; elevator.timer=0; }
+            }
+            if(elevator.state==='open' && elevator.timer>3) {
+                 elevator.passengers.forEach(p => { p.inElevator=false; p.pos.copy(elevator.mesh.position); p.pos.z-=3; p.pickRandomGoal(); });
+                elevator.passengers=[]; elevator.state='idle'; elevator.timer=0;
+            }
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+            const dt = 0.016 * timeScale; // Apply Time Dilation
+            updateElevator(dt);
+            updateHeatmap();
+            hazards.forEach(h => { h.userData.pulse += dt*2; const s=1+Math.sin(h.userData.pulse)*0.2; h.children[0].scale.set(s,s,s); });
+            agents.forEach(a => a.update(dt));
+            controls.update();
+            renderer.render(scene, camera);
+        }
+
+        init();
+    </script>
+</body>
+</html>
